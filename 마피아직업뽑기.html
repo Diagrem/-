@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>마피아 능력 뽑기</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    body {
+      margin: 0;
+      height: 100vh;
+      background: #111;
+      color: #fff;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 420px;
+      padding: 24px;
+      text-align: center;
+    }
+
+    h1 { font-size: 22px; margin-bottom: 10px; }
+
+    #timer {
+      font-size: 26px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      height: 30px;
+      color: #f1c40f;
+      text-shadow: 0 0 6px rgba(241, 196, 15, 0.5);
+    }
+
+    .slot {
+      position: relative;
+      height: 150px;
+      overflow: hidden;
+      border-radius: 14px;
+      background: #1c1c1c;
+      margin: 20px 0 18px;
+    }
+
+    .reel {
+      position: absolute;
+      top: 0;
+      width: 100%;
+      text-align: center;
+      transform: translateY(0px);
+    }
+
+    .item {
+      height: 50px;
+      line-height: 50px;
+      font-size: 26px;
+      font-weight: 700;
+    }
+
+    .selector {
+      position: absolute;
+      top: 50px;
+      height: 50px;
+      width: 100%;
+      border-top: 2px solid #e63946;
+      border-bottom: 2px solid #e63946;
+      pointer-events: none;
+    }
+
+    #desc {
+      margin-top: 10px;
+      padding: 14px;
+      border-radius: 12px;
+      background: #222;
+      font-size: 16px;
+      line-height: 1.5;
+      display: none;
+      text-align: left;
+    }
+
+    .btn {
+      width: 100%;
+      font-size: 20px;
+      padding: 16px;
+      margin: 10px 0;
+      border: none;
+      border-radius: 14px;
+      cursor: pointer;
+      color: #fff;
+    }
+    .start { background: #2d6cdf; }
+    .pick  { background: #e63946; }
+    .end   { background: #444; }
+
+    .small { font-size: 14px; opacity: 0.8; margin-top: 10px; }
+
+    /* ✅ 레이아웃 유지 + 확실히 숨김(렌더링 안전) */
+    .ghost {
+      visibility: hidden;   /* opacity 대신 visibility */
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <h1>🎭 마피아 능력 뽑기</h1>
+    <div id="timer"></div>
+
+    <div class="slot">
+      <div class="reel" id="reel"></div>
+      <div class="selector"></div>
+    </div>
+
+    <div id="desc"></div>
+
+    <button class="btn start" onclick="startGame()">게임 시작</button>
+    <button class="btn pick" onclick="spin()">능력 뽑기</button>
+    <button class="btn end" onclick="endGame()">게임 종료</button>
+
+    <div class="small" id="remain"></div>
+  </div>
+
+  <script>
+    const ABILITIES = [
+      "마피아","의사","경찰","스파이","테러리스트",
+      "마담","도둑","군인","변호사","시민"
+    ];
+
+    const ABILITY_DESC = {
+      "마피아": "매 밤 한 명을 선택해 제거할 수 있습니다. 마피아끼리는 서로 정체를 알고 있습니다.",
+      "의사": "매 밤 한 명을 선택해 죽음의 위기로부터 구할 수 있습니다.",
+      "경찰": "매 밤 한 명을 선택해 그 사람이 마피아인지 확인할 수 있습니다.",
+      "스파이": "매 밤 한 명을 선택해 특정 정보를 엿볼 수 있습니다(게임 룰에 맞게 적용하세요).",
+      "테러리스트": "죽을 경우, 자신을 지목한 사람과 함께 탈락합니다(게임 룰에 맞게 적용하세요).",
+      "마담": "매 밤 한 명을 선택해 그 사람의 능력을 봉인할 수 있습니다(게임 룰에 맞게 적용하세요).",
+      "도둑": "매 밤 한 명을 선택해 능력을 훔치거나 교체할 수 있습니다(게임 룰에 맞게 적용하세요).",
+      "군인": "마피아의 공격을 한 번까지는 버틸 수 있습니다(게임 룰에 맞게 적용하세요).",
+      "변호사": "투표 단계에서 한 명을 선택해 보호/면책할 수 있습니다(게임 룰에 맞게 적용하세요).",
+      "시민": "특별한 능력은 없지만, 토론과 투표로 마피아를 찾습니다."
+    };
+
+    const ITEM_HEIGHT = 50;
+    const SELECTOR_TOP = 50;
+    const DURATION_MS = 4000;
+    const TRAVEL_STEPS = 5;
+    const START_CYCLE_BASE = 25;
+    const REPEAT = 80;
+
+    const reel = document.getElementById("reel");
+    const timerEl = document.getElementById("timer");
+    const descBox = document.getElementById("desc");
+
+    let pool = [];
+    let started = false;
+    let animating = false;
+    let timerInterval = null;
+
+    function buildReel() {
+      reel.innerHTML = "";
+      for (let i = 0; i < REPEAT; i++) {
+        for (const name of ABILITIES) {
+          const div = document.createElement("div");
+          div.className = "item";
+          div.textContent = name;
+          reel.appendChild(div);
+        }
+      }
+      reel.style.transform = "translateY(0px)";
+    }
+
+    // ✅ 선택 완료 후: 가운데 줄만 보이게 (안 보이는 문제 해결 버전)
+    function showOnlyPicked(picked) {
+      reel.innerHTML = `
+        <div class="item ghost">&nbsp;</div>
+        <div class="item" style="visibility:visible;">${picked}</div>
+        <div class="item ghost">&nbsp;</div>
+      `;
+      reel.style.transform = "translateY(0px)";
+    }
+
+    function startGame() {
+      pool = [...ABILITIES];
+      started = true;
+      animating = false;
+
+      clearTimer();
+      timerEl.textContent = "";
+      timerEl.style.color = "#f1c40f";
+      timerEl.style.textShadow = "0 0 6px rgba(241,196,15,0.5)";
+
+      descBox.style.display = "none";
+      descBox.textContent = "";
+
+      reel.getAnimations().forEach(a => a.cancel());
+      buildReel();
+      updateRemain();
+    }
+
+    function startTimer() {
+      const start = performance.now();
+      timerInterval = setInterval(() => {
+        const elapsed = performance.now() - start;
+        const remain = Math.max(0, (DURATION_MS - elapsed) / 1000);
+
+        timerEl.textContent = `남은 시간 ${remain.toFixed(1)}초`;
+
+        if (remain <= 1.0) {
+          timerEl.style.color = "#e63946";
+          timerEl.style.textShadow = "0 0 8px rgba(230,57,70,0.7)";
+        } else {
+          timerEl.style.color = "#f1c40f";
+          timerEl.style.textShadow = "0 0 6px rgba(241,196,15,0.5)";
+        }
+
+        if (remain <= 0) clearTimer();
+      }, 100);
+    }
+
+    function clearTimer() {
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+    }
+
+    function spin() {
+      if (!started) { alert("먼저 게임을 시작하세요"); return; }
+      if (animating || pool.length === 0) return;
+
+      animating = true;
+
+      descBox.style.display = "none";
+      descBox.textContent = "";
+
+      clearTimer();
+      reel.getAnimations().forEach(a => a.cancel());
+
+      // 선택 완료 화면(3줄만 남긴 상태)에서 다시 전체 릴 복구
+      buildReel();
+
+      const pickIndex = Math.floor(Math.random() * pool.length);
+      const picked = pool.splice(pickIndex, 1)[0];
+      const baseIndex = ABILITIES.indexOf(picked);
+      const N = ABILITIES.length;
+
+      const travelMod = TRAVEL_STEPS % N;
+      const startOffset = (baseIndex - travelMod + N) % N;
+
+      const startIndex = START_CYCLE_BASE * N + startOffset;
+      const endIndex   = startIndex + TRAVEL_STEPS;
+
+      const startY = startIndex * ITEM_HEIGHT - SELECTOR_TOP;
+      const endY   = endIndex   * ITEM_HEIGHT - SELECTOR_TOP;
+
+      reel.style.transform = `translateY(-${startY}px)`;
+      void reel.offsetHeight;
+
+      startTimer();
+
+      const anim = reel.animate(
+        [
+          { transform: `translateY(-${startY}px)` },
+          { transform: `translateY(-${endY}px)` }
+        ],
+        {
+          duration: DURATION_MS,
+          easing: "linear",
+          fill: "forwards"
+        }
+      );
+
+      anim.onfinish = () => {
+        clearTimer();
+        timerEl.textContent = "멈춤";
+        timerEl.style.color = "#f1c40f";
+        timerEl.style.textShadow = "0 0 6px rgba(241,196,15,0.5)";
+
+        reel.getAnimations().forEach(a => a.cancel());
+        reel.style.transform = "translateY(0px)";
+
+
+        showOnlyPicked(picked);
+
+        descBox.textContent = ABILITY_DESC[picked] || "";
+        descBox.style.display = "block";
+
+        animating = false;
+        updateRemain();
+      };
+    }
+
+    function endGame() {
+      started = false;
+      pool = [];
+      animating = false;
+
+      clearTimer();
+      timerEl.textContent = "";
+
+      descBox.style.display = "none";
+      descBox.textContent = "";
+
+      reel.getAnimations().forEach(a => a.cancel());
+      reel.innerHTML = "";
+      document.getElementById("remain").textContent = "";
+    }
+
+    function updateRemain() {
+      document.getElementById("remain").textContent =
+        `남은 능력 수: ${pool.length}`;
+    }
+  </script>
+</body>
+</html>
